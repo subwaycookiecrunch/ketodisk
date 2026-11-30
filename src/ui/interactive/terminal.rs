@@ -1,7 +1,12 @@
 use std::io::{self, Write};
 use std::mem::MaybeUninit;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::thread;
+
+const ACCENT: &str = "\x1b[1;38;5;204m";
+const MUTED: &str = "\x1b[38;5;132m";
+const SELECTED: &str = "\x1b[1;38;5;16;48;5;204m";
+const SPINNER: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
@@ -86,25 +91,40 @@ impl Terminal {
     }
 
     pub(super) fn title(&mut self, text: &str) -> io::Result<()> {
-        if self.color {
-            write!(self.out, "\x1b[1;32m")?;
-        }
-        self.line(text)?;
-        if self.color {
-            write!(self.out, "\x1b[0m")?;
-        }
-        self.out.flush()
+        self.line("")?;
+        self.styled_line(text, ACCENT)
+    }
+
+    pub(super) fn metric(&mut self, text: &str) -> io::Result<()> {
+        self.styled_line(text, ACCENT)
     }
 
     pub(super) fn line(&mut self, text: &str) -> io::Result<()> {
-        for line in wrap(text, Self::size().0) {
-            writeln!(self.out, "{line}")?;
+        self.styled_line(text, "")
+    }
+
+    fn paint(&mut self, text: &str, style: &str) -> io::Result<()> {
+        if self.color && !style.is_empty() {
+            write!(self.out, "{style}{text}\x1b[0m")
+        } else {
+            write!(self.out, "{text}")
+        }
+    }
+
+    fn styled_line(&mut self, text: &str, style: &str) -> io::Result<()> {
+        let width = Self::size().0;
+        let gutter = gutter(width);
+        for line in wrap(text, width.saturating_sub(gutter + 1).max(1)) {
+            if !line.is_empty() {
+                write!(self.out, "{:gutter$}", "")?;
+                self.paint(&line, style)?;
+            }
+            writeln!(self.out)?;
         }
         Ok(())
     }
 
-    pub(super) fn menu(&mut self, choices: &[&str]) -> io::Result<Option<usize>> {
-        self.line("Use ↑/↓ or a number, then press Enter. Esc / q quits.")?;
+    pub(super) fn menu(&mut self, choices: &[(&str, &str)]) -> io::Result<Option<usize>> {
         let mut selected = 0;
         let mut previous_rows = 0;
         let mut previous_width = 0;
@@ -113,20 +133,8 @@ impl Terminal {
             if self.ansi && width == previous_width && previous_rows > 0 && previous_rows < height {
                 write!(self.out, "\x1b[{previous_rows}A\r\x1b[J")?;
             }
-            previous_rows = 0;
+            previous_rows = self.draw_menu(choices, selected, width, height)?;
             previous_width = width;
-            for (index, choice) in choices.iter().enumerate() {
-                let marker = if index == selected { '>' } else { ' ' };
-                let lines = wrap(
-                    &format!("{}. {choice}", index + 1),
-                    width.saturating_sub(2).max(1),
-                );
-                previous_rows += lines.len();
-                for (row, line) in lines.iter().enumerate() {
-                    let prefix = if row == 0 { marker } else { ' ' };
-                    writeln!(self.out, "{prefix} {line}")?;
-                }
-            }
             self.out.flush()?;
             loop {
                 match key(-1)? {
@@ -144,11 +152,97 @@ impl Terminal {
         }
     }
 
+    fn draw_menu(
+        &mut self,
+        choices: &[(&str, &str)],
+        selected: usize,
+        width: usize,
+        height: usize,
+    ) -> io::Result<usize> {
+        let gutter = gutter(width);
+        let span = width.saturating_sub(gutter + 1).clamp(1, 68);
+        let column = choices.iter().map(|(label, _)| label.len()).max().unwrap() + 3;
+        let rule = if self.ansi { '─' } else { '-' };
+        let rail: String = std::iter::repeat_n(rule, span).collect();
+        let rails = height >= choices.len() + 5;
+        let mut rows = 0;
+        if rails {
+            self.styled_line(&rail, MUTED)?;
+            rows += 1;
+        }
+        for (index, (label, detail)) in choices.iter().enumerate() {
+            let active = index == selected;
+            let marker = match (active, self.ansi) {
+                (true, true) => '▸',
+                (true, false) => '>',
+                (false, _) => ' ',
+            };
+            let number = index + 1;
+            let details_fit = !detail.is_empty() && span >= column + 5 + detail.len();
+            for (offset, line) in wrap(label, span.saturating_sub(5).max(1))
+                .iter()
+                .enumerate()
+            {
+                write!(self.out, "{:gutter$}", "")?;
+                if span <= 5 {
+                    self.paint(line, if active { SELECTED } else { "" })?;
+                } else if offset > 0 {
+                    self.paint(&format!("     {line}"), if active { SELECTED } else { "" })?;
+                } else if active {
+                    let row = if details_fit {
+                        format!("{marker} {number}. {line:column$}{detail}")
+                    } else {
+                        format!("{marker} {number}. {line}")
+                    };
+                    if self.color {
+                        self.paint(&format!("{row:span$}"), SELECTED)?;
+                    } else {
+                        write!(self.out, "{row}")?;
+                    }
+                } else {
+                    write!(self.out, "  {number}. ")?;
+                    if details_fit {
+                        write!(self.out, "{line:column$}")?;
+                        self.paint(detail, MUTED)?;
+                    } else {
+                        write!(self.out, "{line}")?;
+                    }
+                }
+                writeln!(self.out)?;
+                rows += 1;
+            }
+        }
+        if rails {
+            self.styled_line(&rail, MUTED)?;
+            rows += 1;
+        }
+        let help = if span >= 59 && self.ansi {
+            format!(
+                "↑ ↓ Move · 1–{} Select · Enter Open · Q / Esc Quit",
+                choices.len()
+            )
+        } else if span >= 35 && self.ansi {
+            "↑ ↓ Move · Enter Open · Q Quit".to_owned()
+        } else if span >= 27 {
+            "Arrows / Enter / Q to quit".to_owned()
+        } else {
+            "Enter / Q".to_owned()
+        };
+        self.styled_line(&help, MUTED)?;
+        Ok(rows + wrap(&help, width.saturating_sub(gutter + 1).max(1)).len())
+    }
+
     pub(super) fn folder_input(&mut self) -> io::Result<Option<Vec<u8>>> {
-        self.line("Drag a folder from Finder here, or type its path. Press Enter.")?;
-        self.line("Press Esc to quit, or type q and press Enter.")?;
+        self.line("Drag a folder from Finder or type its path.")?;
+        if Self::size().0 >= 46 {
+            self.styled_line("Enter scans · Esc quits · Ctrl+U clears", MUTED)?;
+        } else {
+            self.styled_line("Enter scans · Esc quits", MUTED)?;
+        }
         let mut input = Vec::new();
-        write!(self.out, "> ")?;
+        let padding = gutter(Self::size().0);
+        write!(self.out, "{:padding$}", "")?;
+        self.paint("> ", ACCENT)?;
         self.out.flush()?;
         loop {
             match key(-1)? {
@@ -179,13 +273,18 @@ impl Terminal {
                 _ => continue,
             }
             if self.ansi {
-                let width = Self::size().0.saturating_sub(3);
+                let width = Self::size().0;
+                let gutter = gutter(width);
+                let available = width.saturating_sub(gutter + 3);
                 let text = String::from_utf8_lossy(&input);
                 let tail: String = text
                     .chars()
-                    .skip(text.chars().count().saturating_sub(width))
+                    .skip(text.chars().count().saturating_sub(available))
+                    .map(printable)
                     .collect();
-                write!(self.out, "\r\x1b[K> {tail}")?;
+                write!(self.out, "\r\x1b[K{:gutter$}", "")?;
+                self.paint("> ", ACCENT)?;
+                write!(self.out, "{tail}")?;
             }
             self.out.flush()?;
         }
@@ -207,19 +306,14 @@ impl Terminal {
     pub(super) fn work<T: Send>(
         &mut self,
         message: &str,
+        progress: Option<(&AtomicUsize, usize)>,
         run: impl FnOnce(&AtomicBool) -> io::Result<T> + Send,
     ) -> io::Result<(io::Result<T>, bool)> {
-        self.work_with_progress(message, run, |_| Ok(()))
-    }
-
-    pub(super) fn work_with_progress<T: Send>(
-        &mut self,
-        message: &str,
-        run: impl FnOnce(&AtomicBool) -> io::Result<T> + Send,
-        mut show_progress: impl FnMut(&mut Self) -> io::Result<()>,
-    ) -> io::Result<(io::Result<T>, bool)> {
-        self.line(message)?;
-        self.line("Press Esc, q or Ctrl+C to stop.")?;
+        self.title(message)?;
+        self.styled_line("Esc / Q / Ctrl+C to stop", MUTED)?;
+        let mut frame = 0;
+        let mut checked = progress.map(|(_, total)| (0, total));
+        self.draw_work(checked, frame)?;
         self.out.flush()?;
         let cancelled = AtomicBool::new(false);
         thread::scope(|scope| {
@@ -228,11 +322,18 @@ impl Terminal {
                 while !worker.is_finished() {
                     if key(75)?.quits() {
                         cancelled.store(true, Relaxed);
+                        self.finish_work_line()?;
                         self.line("Stopping safely. Waiting for current work to finish…")?;
                         self.out.flush()?;
                         break;
                     }
-                    show_progress(self)?;
+                    let latest = progress.map(|(count, total)| (count.load(Relaxed), total));
+                    if self.ansi || latest != checked {
+                        frame = (frame + 1) % SPINNER.len();
+                        checked = latest;
+                        self.draw_work(checked, frame)?;
+                        self.out.flush()?;
+                    }
                 }
                 Ok(())
             })();
@@ -244,10 +345,55 @@ impl Terminal {
                 .map_err(|_| io::Error::other("background work stopped unexpectedly"))?;
             input?;
             if !cancelled.load(Relaxed) {
-                show_progress(self)?;
+                let latest = progress.map(|(count, total)| (count.load(Relaxed), total));
+                if latest != checked {
+                    self.draw_work(latest, frame)?;
+                }
+                if self.ansi && latest.is_none() {
+                    write!(self.out, "\r\x1b[K")?;
+                } else {
+                    self.finish_work_line()?;
+                }
             }
             Ok((result, cancelled.load(Relaxed)))
         })
+    }
+
+    fn finish_work_line(&mut self) -> io::Result<()> {
+        if self.ansi {
+            writeln!(self.out)?;
+        }
+        Ok(())
+    }
+
+    fn draw_work(&mut self, checked: Option<(usize, usize)>, frame: usize) -> io::Result<()> {
+        if !self.ansi {
+            if let Some((count, total)) = checked {
+                self.line(&format!("Files checked: {count} / {total}"))?;
+            }
+            return Ok(());
+        }
+        let width = Self::size().0;
+        let gutter = gutter(width);
+        let span = width.saturating_sub(gutter + 1);
+        write!(self.out, "\r\x1b[K{:gutter$}", "")?;
+        let Some((count, total)) = checked else {
+            return self.paint(&SPINNER[frame].to_string(), ACCENT);
+        };
+        let label = format!("Files checked: {count} / {total}");
+        let bar = span.saturating_sub(label.len() + 3).min(24);
+        if bar >= 8 && total > 0 {
+            let filled = count.min(total).saturating_mul(bar) / total;
+            self.paint(&"━".repeat(filled), ACCENT)?;
+            self.paint(&"─".repeat(bar - filled), MUTED)?;
+            write!(self.out, "   ")?;
+        }
+        if label.len() <= span {
+            write!(self.out, "{label}")
+        } else {
+            let compact: String = format!("{count}/{total}").chars().take(span).collect();
+            write!(self.out, "{compact}")
+        }
     }
 }
 
@@ -340,6 +486,22 @@ fn check(result: libc::c_int) -> io::Result<()> {
     }
 }
 
+fn gutter(width: usize) -> usize {
+    if width >= 28 {
+        2
+    } else {
+        0
+    }
+}
+
+fn printable(ch: char) -> char {
+    if ch.is_control() {
+        '�'
+    } else {
+        ch
+    }
+}
+
 fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
     let mut used = 0;
@@ -353,7 +515,7 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
             lines.last_mut().unwrap().push(' ');
             used += 1;
         }
-        for ch in word.chars() {
+        for ch in word.chars().map(printable) {
             if used == width {
                 lines.push(String::new());
                 used = 0;

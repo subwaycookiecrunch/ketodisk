@@ -494,6 +494,7 @@ fn quick_scan_menu_reports_progress_before_verified_results() {
     let process = Command::new(env!("CARGO_BIN_EXE_ketodisk"))
         .current_dir(&root)
         .env("HOME", &root)
+        .env("TERM", "xterm-256color")
         .env("NO_COLOR", "1")
         .stdin(slave.try_clone().unwrap())
         .stdout(slave.try_clone().unwrap())
@@ -512,14 +513,17 @@ fn quick_scan_menu_reports_progress_before_verified_results() {
     let mut child = Running(process);
     let mut out = String::new();
     read_menu_until(&mut master, &mut out, "5. Quit");
+    assert!(out.contains("Quick Scan"));
+    assert!(out.contains(concat!("KETODISK v", env!("CARGO_PKG_VERSION"))));
+    assert!(out.contains("Free up disk space without deleting files."));
+    assert!(!out.contains("\x1b[1;38;5;204m"));
     master.write_all(b"\r").unwrap();
-    read_menu_until(
-        &mut master,
-        &mut out,
-        "Shrink these files now (safe & verified)",
-    );
+    read_menu_until(&mut master, &mut out, "Optimize files");
+    assert!(out.contains("Scan preview"));
+    assert!(out.contains("0 files will be deleted"));
     master.write_all(b"\r").unwrap();
     read_menu_until(&mut master, &mut out, "Skipped or stopped: 0");
+    assert!(out.contains("0 files deleted"));
     assert!(
         out.find("Files checked: 0 / 1").unwrap() < out.find("Files checked: 1 / 1").unwrap(),
         "{out}"

@@ -10,15 +10,17 @@ use std::sync::atomic::Ordering::Relaxed;
 use terminal::Terminal;
 
 const QUICK_FOLDERS: [&str; 5] = ["Downloads", "Documents", "Desktop", "Projects", "Developer"];
-const MAIN_MENU: [&str; 5] = [
-    "Quick Scan (Downloads, Documents, Desktop, Projects)",
-    "Pick a folder (tip: drag any folder from Finder here)",
-    "Run 5-second Demo & Safety Test",
-    "Health Check & Cleanup",
-    "Quit",
+const MAIN_MENU: [(&str, &str); 5] = [
+    ("Quick Scan", "Scan your everyday folders"),
+    ("Pick a Folder", "Choose a folder to scan"),
+    ("Run a Demo", "Try it on temporary sample files"),
+    ("Drive Health", "Check APFS and interrupted runs"),
+    ("Quit", ""),
 ];
-const NEXT_SCAN: [&str; 2] = ["Scan another folder", "Quit"];
-const TIME_MACHINE: &str = "Note: macOS Time Machine snapshots are active, so Finder may update your free space later when macOS clears old snapshots.";
+const NEXT_SCAN: [(&str, &str); 2] = [("Scan another folder", ""), ("Quit", "")];
+const BACK_MENU: [(&str, &str); 2] = [("Back to main menu", ""), ("Quit", "")];
+const TIME_MACHINE: &str =
+    "Time Machine snapshots may delay when Finder shows the extra free space.";
 
 pub fn run() -> io::Result<()> {
     let mut ui = Terminal::open()?;
@@ -27,13 +29,9 @@ pub fn run() -> io::Result<()> {
         .filter(|home| !home.is_empty())
         .map(PathBuf::from);
     loop {
+        ui.title(concat!("KETODISK v", env!("CARGO_PKG_VERSION")))?;
+        ui.line("Free up disk space without deleting files.")?;
         ui.line("")?;
-        ui.title(concat!(
-            "ketodisk v",
-            env!("CARGO_PKG_VERSION"),
-            " — Put your SSD on keto (0 files deleted)"
-        ))?;
-        ui.line("Reclaim wasted Mac storage while keeping every file 100% identical.")?;
         let again = match ui.menu(&MAIN_MENU)? {
             Some(choice @ 0..=1) => {
                 let mut folders = if choice == 0 {
@@ -131,6 +129,7 @@ fn finder_path(input: &str, home: Option<&Path>) -> Result<PathBuf, &'static str
 }
 
 fn pick_folder(ui: &mut Terminal, home: Option<&Path>) -> io::Result<Option<PathBuf>> {
+    ui.title("Pick a folder")?;
     loop {
         let Some(input) = ui.folder_input()? else {
             return Ok(None);
@@ -177,14 +176,18 @@ fn check_folder(path: &Path) -> Result<PathBuf, &'static str> {
 
 fn scan_folder(ui: &mut Terminal, folders: &[PathBuf]) -> io::Result<bool> {
     let options = scanner::Options::default();
-    let (result, cancelled) = ui.work("Scanning files without changing them…", |cancelled| {
-        let scan = scanner::scan_with_cancel(folders, options, cancelled)?;
-        if cancelled.load(Relaxed) {
-            return Err(io::ErrorKind::Interrupted.into());
-        }
-        let plan = engine::plan(&scan, engine::Options::default());
-        Ok((scan, plan))
-    })?;
+    let (result, cancelled) = ui.work(
+        "Scanning files without changing them…",
+        None,
+        |cancelled| {
+            let scan = scanner::scan_with_cancel(folders, options, cancelled)?;
+            if cancelled.load(Relaxed) {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            let plan = engine::plan(&scan, engine::Options::default());
+            Ok((scan, plan))
+        },
+    )?;
     if cancelled {
         return Ok(false);
     }
@@ -196,35 +199,29 @@ fn scan_folder(ui: &mut Terminal, folders: &[PathBuf]) -> io::Result<bool> {
         }
     };
     let preview = super::preview(&scan, &plan);
+    let estimated = preview.combined.estimated_physical_savings;
+    ui.title("Scan preview")?;
+    ui.metric(&format!("{} estimated savings", space(estimated)))?;
+    ui.line("0 files will be deleted")?;
+    ui.line(&format!(
+        "{} files in the plan · {} skipped",
+        preview.combined.files,
+        scan.skipped.len() + plan.issues.len()
+    ))?;
     ui.line("")?;
-    ui.title("Scan results — preview only")?;
     for (label, strategies) in [
-        (
-            "Duplicate copies (shared safely)",
-            &["Exact clone", "Exact clone + LZFSE"][..],
-        ),
-        (
-            "Almost-identical files (shared pages)",
-            &["Near-duplicate clone"][..],
-        ),
-        ("Native macOS shrink-wrap (invisible)", &["LZFSE"][..]),
+        ("Exact copies", &["Exact clone", "Exact clone + LZFSE"][..]),
+        ("Similar files", &["Near-duplicate clone"][..]),
+        ("Compression", &["LZFSE"][..]),
     ] {
         let savings = strategies
             .iter()
             .map(|strategy| preview.groups[strategy].estimated_physical_savings)
             .sum();
-        ui.line(&format!("{label}  {}", space(savings)))?;
+        if savings > 0 {
+            ui.line(&format!("{label} · {}", space(savings)))?;
+        }
     }
-    let estimated = preview.combined.estimated_physical_savings;
-    ui.line(&format!(
-        "Estimated space you can free: {}",
-        space(estimated)
-    ))?;
-    ui.line("Files to be deleted: 0")?;
-    ui.line(&format!(
-        "Files skipped for safety: {}",
-        scan.skipped.len() + plan.issues.len()
-    ))?;
     if preview.snapshots.iter().any(|volume| {
         volume
             .local_snapshots
@@ -235,19 +232,19 @@ fn scan_folder(ui: &mut Terminal, folders: &[PathBuf]) -> io::Result<bool> {
     }
     if estimated == 0 {
         if scan.candidates.is_empty() && !scan.skipped.is_empty() {
-            ui.line("No files were eligible for shrinking.")?;
+            ui.line("No files were eligible for optimization.")?;
         } else {
-            ui.line("Your folder is already lean — nothing needs shrinking.")?;
+            ui.line("This scan found no space to reclaim.")?;
         }
         return Ok(ui.menu(&NEXT_SCAN)? == Some(0));
     }
 
     loop {
         match ui.menu(&[
-            "Shrink these files now (safe & verified)",
-            "See why files were skipped",
-            "Scan another folder",
-            "Quit",
+            ("Optimize files", "Apply the plan and verify each file"),
+            ("View skipped files", "See why files were left out"),
+            ("Scan another folder", ""),
+            ("Quit", ""),
         ])? {
             Some(0) => return apply(ui, &scan, &plan, options.min_age, preview.combined.files),
             Some(1) => {
@@ -275,24 +272,15 @@ fn apply(
     total: usize,
 ) -> io::Result<bool> {
     let checked = AtomicUsize::new(0);
-    let mut displayed = 0;
-    ui.line(&format!("Files checked: 0 / {total}"))?;
-    let (result, cancelled) = ui.work_with_progress(
-        "Shrinking and verifying every replacement…",
+    let (result, cancelled) = ui.work(
+        "Optimizing and verifying files…",
+        Some((&checked, total)),
         |cancelled| {
             engine::apply::execute_with_cancel(scan, plan, min_age, 0, cancelled, |entry| {
                 if entry.reason.as_deref() != Some("Cancelled") {
                     checked.fetch_add(1, Relaxed);
                 }
             })
-        },
-        |ui| {
-            let current = checked.load(Relaxed);
-            if current != displayed {
-                ui.line(&format!("Files checked: {current} / {total}"))?;
-                displayed = current;
-            }
-            Ok(())
         },
     )?;
     match result {
@@ -315,23 +303,17 @@ fn apply(
                     *reasons.entry(reason(code)).or_insert(0) += 1;
                 }
             }
-            ui.line("")?;
             ui.title("Verified results")?;
-            ui.line(&format!(
-                "Physical space reclaimed: {} ({reclaimed} bytes)",
-                space(reclaimed)
-            ))?;
-            ui.line(&format!(
-                "{verified} / {verified} files verified bit-for-bit identical"
-            ))?;
+            ui.metric(&format!("{} reclaimed on disk", space(reclaimed)))?;
             ui.line("0 files deleted")?;
+            ui.line(&format!("{verified} files verified byte for byte"))?;
             ui.line(&format!(
                 "Skipped or stopped: {}",
                 report.files.len() - verified
             ))?;
             show_reasons(ui, &reasons)?;
         }
-        Err(error) => ui.line(&format!("Shrinking could not finish. {error}"))?,
+        Err(error) => ui.line(&format!("Optimization could not finish. {error}"))?,
     }
     if cancelled {
         return Ok(false);
@@ -340,31 +322,38 @@ fn apply(
 }
 
 fn demo(ui: &mut Terminal) -> io::Result<bool> {
-    let (result, cancelled) = ui.work("Testing on temporary sample files…", bench::demo)?;
+    let (result, cancelled) = ui.work("Testing on temporary sample files…", None, bench::demo)?;
     if cancelled {
         return Ok(false);
     }
     match result {
-        Ok(summary) => ui.line(&format!(
-            "Tested {} sample files, reclaimed {:.2} MiB, 100% verified identical, 0 files deleted.",
-            summary.verified, summary.reclaimed as f64 / 1_048_576.
-        ))?,
+        Ok(summary) => {
+            ui.title("Demo results")?;
+            ui.metric(&format!("{} reclaimed on disk", space(summary.reclaimed)))?;
+            ui.line(&format!(
+                "{} sample files verified byte for byte",
+                summary.verified
+            ))?;
+        }
         Err(error) => ui.line(&format!("The sample test could not finish. {error}"))?,
     }
-    Ok(ui.menu(&["Back to main menu", "Quit"])? == Some(0))
+    Ok(ui.menu(&BACK_MENU)? == Some(0))
 }
 
 fn health(ui: &mut Terminal) -> io::Result<bool> {
     let folder = std::env::current_dir()?;
-    let (result, cancelled) =
-        ui.work("Checking the current folder and its drive…", |cancelled| {
+    let (result, cancelled) = ui.work(
+        "Checking the current folder and its drive…",
+        None,
+        |cancelled| {
             let (path, _, volume) = scanner::inspect(&folder)?;
             let snapshots = snapshots::local_time_machine_snapshots(&volume);
             let leftovers = check_folder(&path)
                 .map_err(io::Error::other)
                 .and_then(|path| engine::recovery::count_temps(&path, cancelled));
             Ok((snapshots, leftovers))
-        })?;
+        },
+    )?;
     if cancelled {
         return Ok(false);
     }
@@ -390,10 +379,13 @@ fn health(ui: &mut Terminal) -> io::Result<bool> {
                         None => return Ok(false),
                         Some(false) => {}
                         Some(true) => {
-                            let (result, cancelled) =
-                                ui.work("Checking leftovers before cleanup…", |cancelled| {
+                            let (result, cancelled) = ui.work(
+                                "Checking leftovers before cleanup…",
+                                None,
+                                |cancelled| {
                                     engine::recovery::clean_temps_with_cancel(&folder, cancelled)
-                                })?;
+                                },
+                            )?;
                             match result {
                                 Ok(cleanup) => {
                                     ui.line(&format!(
@@ -422,7 +414,7 @@ fn health(ui: &mut Terminal) -> io::Result<bool> {
         }
         Err(error) => ui.line(&format!("Could not check this folder. {error}"))?,
     }
-    Ok(ui.menu(&["Back to main menu", "Quit"])? == Some(0))
+    Ok(ui.menu(&BACK_MENU)? == Some(0))
 }
 
 fn reason(code: &str) -> &'static str {

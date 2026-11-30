@@ -1,6 +1,6 @@
 # ketodisk
 
-ketodisk is a macOS command-line tool that makes files take up less room on APFS. It keeps them at the same paths, and apps read the same bytes as before. Use it on files you still want to keep, such as finished projects, old logs, and archived exports.
+ketodisk frees up disk space on macOS APFS without deleting files. Each file stays at its original path, and apps read the same bytes as before. Use it on finished projects, old logs, and archived exports.
 
 Start with a scan to see what’s worth optimizing. When you apply a plan, ketodisk checks the SHA-256 hash of each staged replacement against the original before swapping it into place.
 
@@ -29,7 +29,7 @@ For a build you can run directly from the checkout, use `cargo build --release -
 
 ## Try it
 
-Run `ketodisk` in Terminal to open the interactive menu. Pick a folder, review the estimated savings, then decide whether to apply the plan. The menu also includes a demo that uses temporary sample files.
+Run `ketodisk` in Terminal, then use the arrow keys and Enter to choose an action. Quick Scan checks your usual folders, or you can drag a folder from Finder into the folder picker. Review the estimated savings before choosing **Optimize files**. **Run a Demo** lets you try the process on temporary sample files. Set `NO_COLOR=1` for a plain palette.
 
 You can do the same from the command line. Replace `~/Projects/archive` with a local folder you want to check.
 
