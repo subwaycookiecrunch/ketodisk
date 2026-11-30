@@ -219,6 +219,11 @@ fn run_cases(
     writeln!(out, "Physical footprint counts unique mapped data blocks, each shared compressed fork once per clone ID, and decmpfs xattr storage. Filesystem metadata overhead is excluded.")?;
     if missed_budgets.is_empty() {
         Ok(summary)
+    } else if std::env::var("KETODISK_BENCH_REPORT_TIMING").is_ok_and(|value| value == "1") {
+        for miss in missed_budgets {
+            writeln!(out, "Timing target missed: {miss}")?;
+        }
+        Ok(summary)
     } else {
         Err(io::Error::other(missed_budgets.join("; ")))
     }

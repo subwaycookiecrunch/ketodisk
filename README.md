@@ -1,18 +1,26 @@
 # ketodisk
 
-ketodisk frees up disk space on macOS APFS without deleting files. Each file stays at its original path, and apps read the same bytes as before. Use it on finished projects, old logs, and archived exports.
+[![CI](https://github.com/subwaycookiecrunch/ketodisk/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/subwaycookiecrunch/ketodisk/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/subwaycookiecrunch/ketodisk?label=release)](https://github.com/subwaycookiecrunch/ketodisk/releases/latest)
+[![MIT License](https://img.shields.io/badge/license-MIT-ff4074)](LICENSE)
+[![macOS APFS](https://img.shields.io/badge/platform-macOS%20APFS-ff4074)](#quick-start)
 
-Start with a scan to see what’s worth optimizing. When you apply a plan, ketodisk checks the SHA-256 hash of each staged replacement against the original before swapping it into place.
+**Put your SSD on keto. Reclaim real APFS gigabytes on macOS without deleting a single file or changing a single byte.**
 
-## Install
+Use tools like `Mole` to clear caches and junk. Use `ketodisk` to shrink the files you want to keep.
 
-On a Mac with Homebrew, run:
+<!-- REPLACE_WITH_GITHUB_VIDEO_URL -->
 
-```sh
+## Quick start
+
+```bash
 brew install subwaycookiecrunch/tap/ketodisk
+ketodisk
 ```
 
-Homebrew installs the prebuilt binary for your Mac. The package is available for Apple Silicon and Intel. Run `ketodisk --version` to check the installation, or use `brew upgrade ketodisk` when a new version is available.
+Pick **Quick Scan** or drag a folder straight from Finder into the folder picker. Review the estimated savings before choosing **Optimize files**. Each file keeps its original path, and ketodisk checks the SHA-256 hash of each staged replacement before swapping it into place.
+
+Homebrew installs a prebuilt binary for Apple Silicon or Intel. Use `brew upgrade subwaycookiecrunch/tap/ketodisk` to update it.
 
 ### Build from source
 
@@ -29,7 +37,7 @@ For a build you can run directly from the checkout, use `cargo build --release -
 
 ## Try it
 
-Run `ketodisk` in Terminal, then use the arrow keys and Enter to choose an action. Quick Scan checks your usual folders, or you can drag a folder from Finder into the folder picker. Review the estimated savings before choosing **Optimize files**. **Run a Demo** lets you try the process on temporary sample files. Set `NO_COLOR=1` for a plain palette.
+Use the arrow keys and Enter to navigate. **Run a Demo** lets you try the process on temporary sample files. Set `NO_COLOR=1` for a plain palette.
 
 You can do the same from the command line. Replace `~/Projects/archive` with a local folder you want to check.
 
@@ -47,6 +55,16 @@ ketodisk apply ~/Projects/archive
 | `ketodisk doctor --clean-temp PATH` | Checks for recoverable files left by an interrupted run. |
 | `ketodisk bench` | Runs five benchmarks on temporary files in a writable APFS directory. |
 | `ketodisk --help` | Lists commands and options. |
+
+## Roadmap
+
+Star the repo to support the project and react with 👍 on the issues you want prioritized for v0.2.
+
+| Proposal | Scope |
+| --- | --- |
+| [Linux support](https://github.com/subwaycookiecrunch/ketodisk/issues/1) | Btrfs and XFS reflinks, plus native zstd compression on Btrfs. |
+| [Windows support](https://github.com/subwaycookiecrunch/ketodisk/issues/2) | NTFS compression and ReFS Dev Drive cloning. |
+| [Native Mac app](https://github.com/subwaycookiecrunch/ketodisk/issues/3) | One SwiftUI window for dragging in a folder, scanning it, and shrinking files. |
 
 ## Where the savings come from
 
