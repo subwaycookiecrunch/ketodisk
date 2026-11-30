@@ -1,0 +1,118 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build macOS (${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - runner: macos-latest
+            arch: arm64
+            target: aarch64-apple-darwin
+          - runner: macos-15-intel
+            arch: x86_64
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up release Rust
+        run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Build and test on the target architecture
+        env:
+          RUST_TARGET: ${{ matrix.target }}
+        run: |
+          cargo +1.100.1 test --locked --release --target "$RUST_TARGET"
+          cargo +1.100.1 build --locked --release --target "$RUST_TARGET"
+      - name: Verify and package binary
+        env:
+          RUST_TARGET: ${{ matrix.target }}
+          RELEASE_ARCH: ${{ matrix.arch }}
+        shell: bash
+        run: |
+          binary="target/$RUST_TARGET/release/ketodisk"
+          expected="ketodisk ${GITHUB_REF_NAME#v}"
+          actual="$("$binary" --version)"
+          if [[ "$actual" != "$expected" ]]; then
+            printf 'Tag %s does not match binary version %s\n' "$GITHUB_REF_NAME" "$actual" >&2
+            exit 1
+          fi
+          lipo -verify_arch "$RELEASE_ARCH" "$binary"
+          bundle="ketodisk-$GITHUB_REF_NAME-macos-$RELEASE_ARCH"
+          mkdir -p "dist/$bundle"
+          install -m 755 "$binary" "dist/$bundle/ketodisk"
+          cp README.md SECURITY.md LICENSE "dist/$bundle/"
+          license_dir="dist/$bundle/THIRD_PARTY_LICENSES"
+          mkdir "$license_dir"
+          cp "$(rustc +1.100.1 --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$license_dir/"
+          cargo +1.100.1 metadata --locked --offline --format-version 1 --filter-platform "$RUST_TARGET" \
+            > "$RUNNER_TEMP/cargo-metadata.json"
+          python3 - "$RUNNER_TEMP/cargo-metadata.json" "$license_dir" <<'PY'
+          import json
+          from pathlib import Path
+          import shutil
+          import sys
+
+          metadata = json.loads(Path(sys.argv[1]).read_text())
+          destination = Path(sys.argv[2])
+          for package in metadata["packages"]:
+              if package["source"] is None:
+                  continue
+              source = Path(package["manifest_path"]).parent
+              output = destination / f'{package["name"]}-{package["version"]}'
+              prefix = ("LICENSE", "LICENCE", "COPYING", "NOTICE", "UNLICENSE", "COPYRIGHT")
+              notices = [p for p in source.iterdir() if p.is_file() and p.name.upper().startswith(prefix)]
+              if package["license_file"]:
+                  notices.append(source / package["license_file"])
+              if not notices:
+                  sys.exit(f"No license notices found for {output.name}")
+              output.mkdir()
+              for notice in set(notices):
+                  shutil.copy2(notice, output)
+          PY
+          tar -czf "dist/$bundle.tar.gz" -C dist "$bundle"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-${{ matrix.arch }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          pattern: macos-*
+          path: dist
+          merge-multiple: true
+      - name: Package tagged source and generate checksums
+        shell: bash
+        run: |
+          bundle="ketodisk-$GITHUB_REF_NAME"
+          git archive --format=tar --prefix="$bundle/" HEAD | gzip -n > "dist/$bundle-source.tar.gz"
+          cd dist
+          sha256sum "$bundle-macos-arm64.tar.gz" "$bundle-macos-x86_64.tar.gz" "$bundle-source.tar.gz" > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: Publish assets to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes \
+            dist/*.tar.gz dist/SHA256SUMS
