@@ -6,6 +6,16 @@ Start with a scan to see what’s worth optimizing. When you apply a plan, ketod
 
 ## Install
 
+On a Mac with Homebrew, run:
+
+```sh
+brew install subwaycookiecrunch/tap/ketodisk
+```
+
+Homebrew installs the prebuilt binary for your Mac. The package is available for Apple Silicon and Intel. Run `ketodisk --version` to check the installation, or use `brew upgrade ketodisk` when a new version is available.
+
+### Build from source
+
 You’ll need macOS, a local APFS volume, stable Rust, and Apple’s Command Line Tools. If the Command Line Tools are missing, run `xcode-select --install`.
 
 ```sh

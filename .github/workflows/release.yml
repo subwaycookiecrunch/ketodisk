@@ -12,6 +12,7 @@ jobs:
   build:
     name: Build macOS (${{ matrix.arch }})
     strategy:
+      fail-fast: false
       matrix:
         include:
           - runner: macos-latest
@@ -47,7 +48,7 @@ jobs:
             printf 'Tag %s does not match binary version %s\n' "$GITHUB_REF_NAME" "$actual" >&2
             exit 1
           fi
-          lipo -verify_arch "$RELEASE_ARCH" "$binary"
+          lipo "$binary" -verify_arch "$RELEASE_ARCH"
           bundle="ketodisk-$GITHUB_REF_NAME-macos-$RELEASE_ARCH"
           mkdir -p "dist/$bundle"
           install -m 755 "$binary" "dist/$bundle/ketodisk"
