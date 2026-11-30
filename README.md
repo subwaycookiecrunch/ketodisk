@@ -7,7 +7,7 @@
 
 **Put your SSD on keto. Reclaim real APFS gigabytes on macOS without deleting a single file or changing a single byte.**
 
-Use tools like `Mole` to clear caches and junk. Use `ketodisk` to shrink the files you want to keep.
+Use `ketodisk` to shrink the files you want to keep.
 
 <!-- REPLACE_WITH_GITHUB_VIDEO_URL -->
 
